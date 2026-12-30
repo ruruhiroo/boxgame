@@ -89,6 +89,15 @@
   .cell.on { box-shadow:inset 0 0 0 2px var(--blue); }
   body.rec #hud, body.rec #top, body.rec2 #hint, body.rec2 .arw { display:none !important; }
   body.shot #top, body.shot #hint, body.shot .arw, body.shot #hud .stat { display:none !important; }
+  * { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; -webkit-tap-highlight-color:transparent; }
+  #loading { position:fixed; inset:0; z-index:60; display:grid; place-items:center; align-content:center; gap:18px; background:#07080d; transition:opacity .35s; }
+  #loading.mini { background:transparent; pointer-events:none; transition:opacity .15s; }
+  #loading.mini .t { display:none; }
+  #loading.hide { opacity:0; pointer-events:none; }
+  #loading .t { font-size:22px; font-weight:700; letter-spacing:.04em; }
+  #loading .bar { width:160px; height:4px; border-radius:2px; background:rgba(255,255,255,.14); overflow:hidden; }
+  #loading .bar i { display:block; width:40%; height:100%; border-radius:2px; background:#fff; animation:ld 1s ease-in-out infinite alternate; }
+  @keyframes ld { from { transform:translateX(-20%); } to { transform:translateX(170%); } }
   #viewUI { display:none; }
   body.viewing #viewUI { display:block; }
   body.viewing #hud, body.viewing #top, body.viewing #hint, body.viewing #card { display:none !important; }
@@ -103,6 +112,7 @@
 </style>
 </head>
 <body>
+<div id="loading"><div class="t">箱開けシミュレーター</div><div class="bar"><i></i></div></div>
 <div id="vig"></div>
 <header id="hud"><h1>箱開けシミュレーター</h1>
   <div class="stat">開封 <b id="nOpen">0</b><i></i>コレクション <b id="nCol">0</b>/<span id="nTot">250</span></div></header>
@@ -472,7 +482,6 @@ function autoSteps(item) {
     return { drag, hint_ja:`${jp(g.items[0].node)}をつかんで${dj[drag]}へドラッグ`,
       motions: g.items.flatMap(it => it.moves.map(m => ({ ...m, start:((m.start ?? 0) - g.a)/w, end:((m.end ?? 1) - g.a)/w }))) }; });
 }
-const paperOf = new Map();
 const isPaper = m => m.isMeshStandardMaterial && !m.transparent && !(m.transmission > 0) && !/\/ product|foil|gold|silver|palladium|titanium|champagne|steel|metal|chrome|brass|glass|vinyl|film|foam|sponge|ribbon|silk|satin|velvet|lacquer|enamel|porcelain|wax|rubber|leather/i.test(m.name)
   && (m.metalnessMap || m.metalness <= .4);
 function loadGLB(def) {
@@ -505,11 +514,14 @@ function loadGLB(def) {
     const bb = new THREE.Box3().setFromObject(g.scene), sz = bb.getSize(new THREE.Vector3()), c = bb.getCenter(new THREE.Vector3());
     const s = 1 / Math.max(sz.x, sz.y, sz.z), root = new THREE.Group();
     g.scene.scale.setScalar(s); g.scene.position.set(-c.x*s, -bb.min.y*s, -c.z*s);
-    const aniso = renderer.capabilities.getMaxAnisotropy();
+    const aniso = renderer.capabilities.getMaxAnisotropy(), paperOf = new Map(), small = new Set();
     g.scene.traverse(o => { if (!o.isMesh) return; o.castShadow = true; o.receiveShadow = true;
       const conv = m => { if (paperOf.has(m)) return paperOf.get(m); let r = m;
         m.envMapIntensity = 1.25;
-        for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap']) if (m[k]) m[k].anisotropy = aniso;
+        for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap']) if (m[k]) { m[k].anisotropy = aniso;
+          const im = m[k].image;   // スマホはテクスチャを半分の解像度にしてメモリを1/4に
+          if (LITE && im && im.width > 1024 && !small.has(m[k])) { small.add(m[k]); const c = document.createElement('canvas'); c.width = c.height = 1024;
+            c.getContext('2d').drawImage(im, 0, 0, 1024, 1024); im.close?.(); m[k].image = c; m[k].needsUpdate = true; } }
         if (isPaper(m)) { r = new THREE.MeshPhysicalMaterial(); THREE.MeshStandardMaterial.prototype.copy.call(r, m);
           r.defines = { STANDARD:'', PHYSICAL:'' }; r.name = m.name;
           r.sheen = 1; r.sheenRoughness = .55; r.sheenColor.setRGB(.11, .105, .1);   // 紙の毛羽立ち: 斜めから見ると白っぽく浮く
@@ -526,8 +538,11 @@ function loadGLB(def) {
     res({ root, contents, unit: 1/s, setPose, steps, glb:true });
   }, undefined, () => res(null)));
 }
-async function getBox(def) {
-  if (cache.has(def.id)) return cache.get(def.id);
+const pending = new Map(), TEXK = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap'];
+function getBox(def) {
+  if (cache.has(def.id)) return Promise.resolve(cache.get(def.id));
+  if (pending.has(def.id)) return pending.get(def.id);
+  const pr = (async () => {
   let b = await loadGLB(def);
   sources[def.id] = b ? 'Astra' : '仮';
   if (!b) { const root = makeProcedural(def), lid = root.getObjectByName('Lid'), p0 = lid.position.clone(), r0 = lid.rotation.x;
@@ -535,9 +550,24 @@ async function getBox(def) {
       if (def.open === 'hinge') lid.rotation.x = r0 - THREE.MathUtils.degToRad(def.angle)*e;
       else { lid.position.y = p0.y + def.lift*e; lid.position.z = p0.z - .55*e*e; lid.rotation.x = r0 - .6*e*e; } } }; }
   b.c0 = { p:b.contents.position.clone(), r:b.contents.rotation.clone(), s:b.contents.scale.clone() };
-  cache.set(def.id, b);
-  return b;
+  cache.set(def.id, b); pending.delete(def.id);
+  return b; })();
+  pending.set(def.id, pr); return pr;
 }
+// 使い終わった箱はGPUメモリから外す(開けた箱を全部持ち続けると、スマホではメモリ不足でページが再読み込みされる)
+function freeBox(b) { b.root.traverse(o => { if (!o.isMesh) return; o.geometry.dispose();
+  for (const m of [].concat(o.material)) { for (const k of TEXK) m[k]?.dispose(); m.dispose(); } }); }
+function evict() { const keep = LITE ? 2 : 5;
+  for (const [id, b] of cache) { if (cache.size <= keep) break;
+    if (b === cur || id === nextDef?.id || id === viewing?.id) continue; freeBox(b); cache.delete(id); } }
+// 表示前にテクスチャとシェーダーをGPUへ送っておく(箱が出る瞬間のカクつきを防ぐ)。gap>0 なら遊んでいる裏で少しずつ
+function warm(b, gap) { return b.warmP ??= (async () => { const texs = new Set();
+  b.root.traverse(o => { if (o.isMesh) for (const m of [].concat(o.material)) for (const k of TEXK) if (m[k]) texs.add(m[k]); });
+  for (const tx of texs) { try { renderer.initTexture(tx); } catch {} if (gap) await new Promise(r => setTimeout(r, gap)); }
+  try { await renderer.compileAsync(b.root, camera, scene); } catch {} })(); }
+function preloadNext() { if (sel !== 'random' || SHOT) return;
+  do nextDef = BOXES[Math.floor(Math.random()*BOXES.length)]; while (nextDef === def && BOXES.length > 1);
+  const d = nextDef; setTimeout(() => { if (nextDef === d) getBox(d).then(b => { if (nextDef === d) warm(b, 80); }); }, 600); }
 
 // ---------- サウンド ----------
 let ac = null, muted = false;
@@ -601,7 +631,7 @@ function revealSound(r) { CHORD[r].forEach((f, i) => tone(f, i*.07, .5 + r*.15, 
 // ---------- 進行 ----------
 const $ = id => document.getElementById(id);
 const card = $('card'), hint = $('hint');
-let cur = null, def = null, state = 'load', t = 0, roll = 0, sel = 'random', auto = false, isNew = false, time = 0, shake = 0, prog = 0, grab = null, rolled = false, dragDir = 'up', stepI = 0;
+let cur = null, def = null, state = 'load', t = 0, roll = 0, sel = 'random', auto = false, isNew = false, time = 0, shake = 0, prog = 0, grab = null, rolled = false, dragDir = 'up', stepI = 0, nextDef = null;
 const SHOT = location.hash.startsWith('#shot=') ? location.hash.slice(6).split(',') : null;
 if (SHOT) { sel = SHOT[0]; document.body.classList.add('shot'); }
 const ease = x => x < .5 ? 4*x*x*x : 1 - Math.pow(-2*x+2, 3)/2;
@@ -610,11 +640,13 @@ const bounce = x => { const n = 7.5625, d = 2.75; return x < 1/d ? n*x*x : x < 2
 function rollRarity() { let r = Math.random()*100; for (let i = 0; i < RAR.length; i++) { if ((r -= RAR[i].w) < 0) return i; } return 0; }
 async function spawn() {
   state = 'load'; card.classList.remove('show');
-  def = sel === 'random' ? BOXES[Math.floor(Math.random()*BOXES.length)] : BOXES.find(b => b.id === sel);
-  const b = await getBox(def);
+  def = sel === 'random' ? (nextDef || BOXES[Math.floor(Math.random()*BOXES.length)]) : BOXES.find(b => b.id === sel); nextDef = null;
+  const ld = $('loading'), tm = setTimeout(() => ld.classList.remove('hide'), 200);   // 待ちが長いときだけ読み込み表示
+  const b = await getBox(def); await warm(b, 0);
+  clearTimeout(tm); ld.classList.add('hide'); setTimeout(() => ld.classList.add('mini'), 400);
   if (sel !== 'random' && def.id !== sel) return spawn();   // 読み込み中に別の箱が選ばれた
   if (cur) scene.remove(cur.root);
-  cur = b; scene.add(b.root); b.root.visible = !viewing;
+  cur = b; scene.add(b.root); b.root.visible = !viewing; evict(); preloadNext();
   b.contents.position.copy(b.c0.p); b.setPose(0, 0); b.contents.rotation.copy(b.c0.r); b.contents.scale.copy(b.c0.s);
   b.root.position.set(0, 3, 0); b.root.rotation.set(0, 0, 0); b.root.scale.setScalar(1);
   glow.intensity = 0; beam.material.opacity = 0;
@@ -735,7 +767,7 @@ async function openView(id, r) {
   document.body.classList.add('viewing'); $('modal').classList.remove('show');
 }
 function closeView(back = true) {
-  if (!viewing) return; viewing = null; viewG.clear(); document.body.classList.remove('viewing');
+  if (!viewing) return; viewing = null; viewG.clear(); evict(); document.body.classList.remove('viewing');
   glow.position.set(0, .5, 0); if (cur) { cur.root.visible = true; if (rolled) { glow.color.set(RAR[roll].color); ring.material.color.set(RAR[roll].color); setProg(); }
     else { glow.intensity = 0; ring.material.color.set(0x3b4460); } }
   if (back) { buildCollection(); $('modal').classList.add('show'); }
@@ -776,6 +808,9 @@ $('bReset').onclick = e => { const b = e.currentTarget;
   else { resetArm = Date.now(); b.textContent = 'もう一度押すと全消去'; setTimeout(() => { if (resetArm && Date.now() - resetArm >= 2900) { resetArm = 0; b.textContent = 'リセット'; } }, 3000); } };
 const ray = new THREE.Raycaster(), cv = renderer.domElement;
 cv.style.cursor = 'grab'; cv.style.touchAction = 'none';
+// iOSの長押し拡大鏡・文字選択・ダブルタップ拡大を止める(ボタンと一覧のスクロールは通す)
+document.addEventListener('touchstart', e => { if (!e.target.closest('button, .modal, #viewUI')) e.preventDefault(); }, { passive:false });
+for (const ty of ['selectstart', 'contextmenu', 'gesturestart', 'dblclick']) document.addEventListener(ty, e => e.preventDefault());
 cv.addEventListener('pointerdown', e => {
   if (viewing) { vpts.set(e.pointerId, e); vdrag = { x:e.clientX, y:e.clientY }; vpinch = 0; try { cv.setPointerCapture(e.pointerId); } catch {} return; }
   if (state === 'reveal') return advance();
@@ -809,7 +844,7 @@ cv.addEventListener('pointermove', e => {
   setProg();
   if (prog >= .985) { prog = 1; setProg(); cv.style.cursor = 'grab'; finishStep(); }
 });
-addEventListener('pointermove', e => { ptr.set(e.clientX/innerWidth*2 - 1, -e.clientY/innerHeight*2 + 1); handOn = e.target === cv || state === 'drag'; });
+addEventListener('pointermove', e => { ptr.set(e.clientX/innerWidth*2 - 1, -e.clientY/innerHeight*2 + 1); handOn = e.pointerType !== 'touch' && (e.target === cv || state === 'drag'); });   // タッチでは腕が箱を隠すので出さない
 cv.addEventListener('pointerleave', () => { if (state !== 'drag') handOn = false; });
 const drop = e => { vpts.delete(e.pointerId); vpinch = 0; vdrag = null; if (e.pointerType === 'touch') handOn = false; if (state === 'drag') { state = 'idle'; t = 0; } cv.style.cursor = 'grab'; };
 cv.addEventListener('pointerup', drop); cv.addEventListener('pointercancel', drop);
@@ -845,7 +880,7 @@ window.__sim = { get state() { return state; }, get prog() { return prog; }, get
     const ev = (ty, x, y) => cv.dispatchEvent(new PointerEvent(ty, { clientX:x, clientY:y, pointerId:1, bubbles:true }));
     for (const d of BOXES) { if (ids && !ids.includes(d.id)) continue;
       pick(d.id);
-      for (let i = 0; i < 600 && !(state === 'idle' && def === d); i++) { if (state === 'idle' && def !== d) pick(d.id); update(.03); await new Promise(r => setTimeout(r, 4)); }
+      for (let i = 0; i < 3000 && !(state === 'idle' && def === d); i++) { if (state === 'idle' && def !== d) pick(d.id); update(.03); await new Promise(r => setTimeout(r, 4)); }
       if (state !== 'idle' || def !== d) { res.push(d.id + ': 読込失敗 ' + state); continue; }
       const n = cur.steps.length, log = []; let ok = true;
       for (let k = 0; k < n; k++) { const before = stepI;
