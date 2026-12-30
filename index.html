@@ -4,6 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#07080d">
+<meta name="description" content="テープをはがして、フタを持ち上げて、中身を取り出す。50種類の箱を自分の手で開けるブラウザゲーム。スマホでも遊べます。">
+<meta property="og:type" content="website">
+<meta property="og:title" content="箱開けシミュレーター">
+<meta property="og:description" content="テープをはがして、フタを持ち上げて、中身を取り出す。50種類の箱を自分の手で開けるブラウザゲーム。スマホでも遊べます。">
+<meta property="og:url" content="https://ruruhiroo.github.io/boxgame/">
+<meta property="og:image" content="https://ruruhiroo.github.io/boxgame/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="箱開けシミュレーター">
+<meta name="twitter:description" content="テープをはがして、フタを持ち上げて、中身を取り出す。50種類の箱を自分の手で開けるブラウザゲーム。スマホでも遊べます。">
+<meta name="twitter:image" content="https://ruruhiroo.github.io/boxgame/og.jpg">
 <title>箱開けシミュレーター</title>
 <meta name="claude:search" content="3Dの箱をドラッグ操作で一手順ずつ開けていく箱開けシミュレーター。ゲーミングマウスやスニーカー、宝箱など50種類の箱がランダムに出てきて、テープをはがす、フタを持ち上げるといった動作で開封し、レア度つきの中身を集めてコレクションで鑑賞できる。木の机の上に箱が置かれた暗めの3D画面で、スマホでも遊べる。開封体験、アンボックス、ガチャ風ゲーム。">
 <style>
@@ -76,6 +88,7 @@
   .it.own small::after { content:"　鑑賞 ›"; color:var(--blue); }
   .cell.on { box-shadow:inset 0 0 0 2px var(--blue); }
   body.rec #hud, body.rec #top, body.rec2 #hint, body.rec2 .arw { display:none !important; }
+  body.shot #top, body.shot #hint, body.shot .arw, body.shot #hud .stat { display:none !important; }
   #viewUI { display:none; }
   body.viewing #viewUI { display:block; }
   body.viewing #hud, body.viewing #top, body.viewing #hint, body.viewing #card { display:none !important; }
@@ -573,6 +586,8 @@ function revealSound(r) { CHORD[r].forEach((f, i) => tone(f, i*.07, .5 + r*.15, 
 const $ = id => document.getElementById(id);
 const card = $('card'), hint = $('hint');
 let cur = null, def = null, state = 'load', t = 0, roll = 0, sel = 'random', auto = false, isNew = false, time = 0, shake = 0, prog = 0, grab = null, rolled = false, dragDir = 'up', stepI = 0;
+const SHOT = location.hash.startsWith('#shot=') ? location.hash.slice(6).split(',') : null;
+if (SHOT) { sel = SHOT[0]; document.body.classList.add('shot'); }
 const ease = x => x < .5 ? 4*x*x*x : 1 - Math.pow(-2*x+2, 3)/2;
 const bounce = x => { const n = 7.5625, d = 2.75; return x < 1/d ? n*x*x : x < 2/d ? n*(x-=1.5/d)*x+.75 : x < 2.5/d ? n*(x-=2.25/d)*x+.9375 : n*(x-=2.625/d)*x+.984375; };
 
@@ -590,6 +605,9 @@ async function spawn() {
   prog = 0; rolled = false; grab = null;
   stepI = 0; stepUI();
   state = 'drop'; t = 0;
+  if (SHOT) { const [, n = 2, pr = .8, r = 3] = SHOT;   // 見本画像の撮影用: 途中まで開いた状態で止める
+    b.root.position.y = 0; b.setPose(Math.min(+n, b.steps.length - 1), +pr); glow.color.set(RAR[+r].color); glow.intensity = 9;
+    beam.material.color.set(RAR[+r].color); beam.material.opacity = .22; ring.material.color.set(RAR[+r].color); state = 'shot'; }
 }
 function stepUI() {
   for (const x of cur.steps) loadSnd(x.sound);
