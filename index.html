@@ -472,6 +472,9 @@ function autoSteps(item) {
     return { drag, hint_ja:`${jp(g.items[0].node)}をつかんで${dj[drag]}へドラッグ`,
       motions: g.items.flatMap(it => it.moves.map(m => ({ ...m, start:((m.start ?? 0) - g.a)/w, end:((m.end ?? 1) - g.a)/w }))) }; });
 }
+const paperOf = new Map();
+const isPaper = m => m.isMeshStandardMaterial && !m.transparent && !(m.transmission > 0) && !/\/ product|foil|gold|silver|palladium|titanium|champagne|steel|metal|chrome|brass|glass|vinyl|film|foam|sponge|ribbon|silk|satin|velvet|lacquer|enamel|porcelain|wax|rubber|leather/i.test(m.name)
+  && (m.metalnessMap || m.metalness <= .4);
 function loadGLB(def) {
   return new Promise(res => loader.load(`models/${def.id}.glb`, g => {
     const find = n => { let r = null; g.scene.traverse(o => { if (!r && o.name && o.name.toLowerCase().startsWith(n)) r = o; }); return r; };
@@ -504,8 +507,21 @@ function loadGLB(def) {
     g.scene.scale.setScalar(s); g.scene.position.set(-c.x*s, -bb.min.y*s, -c.z*s);
     const aniso = renderer.capabilities.getMaxAnisotropy();
     g.scene.traverse(o => { if (!o.isMesh) return; o.castShadow = true; o.receiveShadow = true;
-      for (const m of [].concat(o.material)) { m.envMapIntensity = 1.25;
-        for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap']) if (m[k]) m[k].anisotropy = aniso; } });
+      const conv = m => { if (paperOf.has(m)) return paperOf.get(m); let r = m;
+        m.envMapIntensity = 1.25;
+        for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap']) if (m[k]) m[k].anisotropy = aniso;
+        if (isPaper(m)) { r = new THREE.MeshPhysicalMaterial(); THREE.MeshStandardMaterial.prototype.copy.call(r, m);
+          r.defines = { STANDARD:'', PHYSICAL:'' }; r.name = m.name;
+          r.sheen = 1; r.sheenRoughness = .55; r.sheenColor.setRGB(.11, .105, .1);   // 紙の毛羽立ち: 斜めから見ると白っぽく浮く
+          r.envMapIntensity = .5; r.specularIntensity = .5;
+          if (!r.metalnessMap) { r.metalness *= .15; r.roughness = Math.max(r.roughness, .82); }
+          if (r.normalMap) r.normalScale.multiplyScalar(1.5);
+          r.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>',
+            '#include <map_fragment>\n diffuseColor.rgb = diffuseColor.rgb * .97 + .018;')
+            .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n if (metalnessFactor < .6) { metalnessFactor *= .15; roughnessFactor = max(roughnessFactor, .68); }'); };   // 箔以外はつや消し   // 印刷の黒は真っ黒にならない
+          r.customProgramCacheKey = () => 'paper'; }
+        paperOf.set(m, r); return r; };
+      o.material = Array.isArray(o.material) ? o.material.map(conv) : conv(o.material); });
     root.add(g.scene);
     res({ root, contents, unit: 1/s, setPose, steps, glb:true });
   }, undefined, () => res(null)));
