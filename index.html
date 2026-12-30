@@ -120,6 +120,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 
 // ---------- データ ----------
 const RAR = [
@@ -213,11 +214,11 @@ const renderer = new THREE.WebGLRenderer({ antialias:true });
 const LITE = matchMedia('(pointer:coarse)').matches || Math.min(innerWidth, innerHeight) < 600;   // スマホは軽めの描画
 renderer.setPixelRatio(Math.min(devicePixelRatio, LITE ? 1.5 : 2));
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.toneMappingExposure = .9;
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.toneMappingExposure = 1.0;
 document.body.prepend(renderer.domElement);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x0b0907);
-scene.fog = new THREE.Fog(0x0b0907, 6, 13);
+scene.fog = new THREE.Fog(0x1a1410, 7, 16);
 scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
 scene.environmentIntensity = 0.6;
 const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 50);
@@ -229,6 +230,17 @@ const top = new THREE.SpotLight(0xffe8c8, 4, 9, .5, .7, 1.2); top.position.set(0
 Object.assign(key.shadow.camera, { left:-2, right:2, top:2, bottom:-2 });
 scene.add(key, new THREE.HemisphereLight(0xfff0dd, 0x2a1c12, 0.7));
 const glow = new THREE.PointLight(0xffffff, 0, 4); glow.position.set(0, .5, 0); scene.add(glow);
+
+// 背景: 机の奥に、ぼけた部屋の明かりを描いた壁を置く
+{ const c = document.createElement('canvas'); c.width = 1024; c.height = 512; const g = c.getContext('2d');
+  const bg = g.createLinearGradient(0, 0, 0, 512); bg.addColorStop(0, '#0d0b0a'); bg.addColorStop(.55, '#1c1612'); bg.addColorStop(1, '#2a1f17'); g.fillStyle = bg; g.fillRect(0, 0, 1024, 512);
+  const blob = (x, y, r, col) => { const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, col); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(x - r, y - r, r*2, r*2); };
+  blob(512, 470, 420, 'rgba(255,190,120,.20)'); blob(170, 300, 190, 'rgba(255,170,90,.10)'); blob(860, 280, 210, 'rgba(120,160,255,.08)');
+  let sd = 7; const rnd = () => (sd = (sd*16807) % 2147483647)/2147483647;
+  for (let i = 0; i < 26; i++) { const x = rnd()*1024, y = 120 + rnd()*300, r = 10 + rnd()*26; g.globalAlpha = .05 + rnd()*.08;
+    g.fillStyle = rnd() < .7 ? '#ffc98a' : '#9fc0ff'; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); } g.globalAlpha = 1;
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const wall = new THREE.Mesh(new THREE.PlaneGeometry(30, 15), new THREE.MeshBasicMaterial({ map:t, fog:false })); wall.position.set(0, 4.5, -6.5); scene.add(wall); }
 
 // 木の机(木目はキャンバスで描く)
 function woodTexture() {
@@ -473,7 +485,10 @@ function loadGLB(def) {
     const bb = new THREE.Box3().setFromObject(g.scene), sz = bb.getSize(new THREE.Vector3()), c = bb.getCenter(new THREE.Vector3());
     const s = 1 / Math.max(sz.x, sz.y, sz.z), root = new THREE.Group();
     g.scene.scale.setScalar(s); g.scene.position.set(-c.x*s, -bb.min.y*s, -c.z*s);
-    g.scene.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    const aniso = renderer.capabilities.getMaxAnisotropy();
+    g.scene.traverse(o => { if (!o.isMesh) return; o.castShadow = true; o.receiveShadow = true;
+      for (const m of [].concat(o.material)) { m.envMapIntensity = 1.25;
+        for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap']) if (m[k]) m[k].anisotropy = aniso; } });
     root.add(g.scene);
     res({ root, contents, unit: 1/s, setPose, steps, glb:true });
   }, undefined, () => res(null)));
@@ -765,6 +780,8 @@ addEventListener('keydown', e => { if (e.code === 'Escape') { if (viewing) close
   if (e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); advance(); } });
 const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(innerWidth, innerHeight, { samples:LITE ? 0 : 4, type:THREE.HalfFloatType }));
 composer.addPass(new RenderPass(scene, camera));
+if (!LITE) { const ao = new GTAOPass(scene, camera, innerWidth, innerHeight);   // 接地の陰影(PCのみ)
+  ao.updateGtaoMaterial({ radius:.22, distanceExponent:1.4, thickness:1, scale:1.15, samples:16 }); ao.blendIntensity = .9; composer.addPass(ao); }
 composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), .14, .6, 1.0));
 composer.addPass(new OutputPass());
 function resize() { renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth/innerHeight;
