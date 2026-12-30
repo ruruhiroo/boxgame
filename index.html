@@ -75,6 +75,7 @@
   .it small, .cell small { display:block; margin-top:3px; font-size:11px; font-weight:400; color:var(--l2); }
   .it.own small::after { content:"　鑑賞 ›"; color:var(--blue); }
   .cell.on { box-shadow:inset 0 0 0 2px var(--blue); }
+  body.rec #hud, body.rec #top, body.rec2 #hint, body.rec2 .arw { display:none !important; }
   #viewUI { display:none; }
   body.viewing #viewUI { display:block; }
   body.viewing #hud, body.viewing #top, body.viewing #hint, body.viewing #card { display:none !important; }
@@ -207,7 +208,10 @@ const NAMES = {
 const KEY = 'box-sim-v1';
 let save = { opened:0, items:{} };
 try { save = Object.assign(save, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch {}
-const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(save)); } catch {} };
+// 録画モード(URLの末尾に #rec): 画面の文字やボタンを消して、箱とレア度をキーで選べる。記録は保存しない
+const REC = location.hash === '#rec'; let forced = null;
+if (REC) document.body.classList.add('rec');
+const persist = () => { if (REC) return; try { localStorage.setItem(KEY, JSON.stringify(save)); } catch {} };
 
 // ---------- シーン ----------
 const renderer = new THREE.WebGLRenderer({ antialias:true });
@@ -602,7 +606,7 @@ function finishStep() {
   stepI++; prog = 0; stepUI(); state = 'idle'; t = 0; cv.style.cursor = 'grab';
 }
 function ensureRoll() {
-  if (rolled) return; rolled = true; roll = rollRarity();
+  if (rolled) return; rolled = true; roll = forced ?? rollRarity(); forced = null;
   glow.color.set(RAR[roll].color); beam.material.color.set(RAR[roll].color); ring.material.color.set(RAR[roll].color);
 }
 function setProg() {
@@ -777,6 +781,12 @@ const drop = e => { vpts.delete(e.pointerId); vpinch = 0; vdrag = null; if (e.po
 cv.addEventListener('pointerup', drop); cv.addEventListener('pointercancel', drop);
 addEventListener('keydown', e => { if (e.code === 'Escape') { if (viewing) closeView(); else document.querySelectorAll('.modal.show').forEach(m => m.classList.remove('show')); return; }
   if (viewing || document.querySelector('.modal.show')) return;
+  if (REC) { const i = BOXES.indexOf(def), n = BOXES.length;
+    if (e.code === 'ArrowRight') return pick(BOXES[(i + 1) % n].id);
+    if (e.code === 'ArrowLeft') return pick(BOXES[(i - 1 + n) % n].id);
+    if (e.code === 'KeyR') return pick('random');
+    if (e.code === 'KeyH') { const b = document.body; if (b.classList.contains('rec2')) b.classList.remove('rec', 'rec2'); else if (b.classList.contains('rec')) b.classList.add('rec2'); else b.classList.add('rec'); return; }
+    if (/^Digit[1-5]$/.test(e.code)) { forced = +e.code[5] - 1; return; } }
   if (e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); advance(); } });
 const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(innerWidth, innerHeight, { samples:LITE ? 0 : 4, type:THREE.HalfFloatType }));
 composer.addPass(new RenderPass(scene, camera));
